@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Air Drawing App</title>
+    <!-- Load MediaPipe Libraries -->
+    <script src="https://jsdelivr.net" crossorigin="anonymous"></script>
+    <script src="https://jsdelivr.net" crossorigin="anonymous"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            background: #111;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+        video, canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        video {
+            transform: scaleX(-1); /* Mirror webcam */
+            z-index: 1;
+        }
+        canvas {
+            z-index: 2;
+        }
+        #ui-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            z-index: 3;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(10px);
+            padding: 20px;
+            border-radius: 12px;
+            color: white;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+        .control-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            margin-bottom: 5px;
+            color: #aaa;
+        }
+        input[type="color"] {
+            border: none;
+            width: 100%;
+            height: 40px;
+            border-radius: 6px;
+            cursor: pointer;
+            background: transparent;
+        }
+        input[type="range"] {
+            width: 100%;
+        }
+        button {
+            width: 100%;
+            padding: 10px;
+            background: #007bff;
+            border: none;
+            color: white;
+            border-radius: 6px;
+            font-weight: bold;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+        #clear-btn {
+            background: #dc3545;
+            margin-bottom: 10px;
+        }
+        #clear-btn:hover {
+            background: #bd2130;
+        }
+        #status {
+            font-size: 14px;
+            font-weight: bold;
+            color: #28a745;
+            text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="container">
+        <video id="webcam" autoplay playsinline></video>
+        <canvas id="paintCanvas"></canvas>
+        
+        <div id="ui-panel">
+            <div class="control-group">
+                <label>Brush Color</label>
+                <input type="color" id="colorPicker" value="#00ffcc">
+            </div>
+            <div class="control-group">
+                <label>Brush Size</label>
+                <input type="range" id="sizeSlider" min="2" max="20" value="8">
+            </div>
+            <div class="control-group">
+                <button id="clear-btn">Clear Canvas</button>
+                <button id="download-btn">Save Drawing</button>
+            </div>
+            <div id="status">Loading AI Model...</div>
+        </div>
+    </div>
+
+    <script>
+        const video = document.getElementById('webcam');
+        const canvas = document.getElementById('paintCanvas');
+        const ctx = canvas.getContext('2d');
+        const statusDiv = document.getElementById('status');
+        
+        // UI Controls
+        const colorPicker = document.getElementById('colorPicker');
+        const sizeSlider = document.getElementById('sizeSlider');
+        const clearBtn = document.getElementById('clear-btn');
+        const downloadBtn = document.getElementById('download-btn');
+
+        // Drawing state
+        let paths = []; 
+        let currentPath = [];
+        let isDrawing = false;
+
+        // Resize canvas to match window
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            redraw();
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // Clear canvas functionality
+        clearBtn.addEventListener('click', () => {
+            paths = [];
+            currentPath = [];
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+        });
+
+        // Download canvas drawing (without video feed)
+        downloadBtn.addEventListener('click', () => {
+            const link = document.createElement('a');
+            link.download = 'air-drawing.png';
+            link.href = canvas.toDataURL();
+            link.click();
+        });
+
+        // Redraw all stored paths
+        function redraw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw completed paths
+            paths.forEach(path => {
+                drawPath(path);
+            });
+
+            // Draw active path
+            if (currentPath.length > 0) {
+                drawPath(currentPath);
+            }
+        }
+
+        function drawPath(pathObj) {
+            if (pathObj.points.length < 2) return;
+            ctx.beginPath();
+            ctx.strokeStyle = pathObj.color;
+            ctx.lineWidth = pathObj.size;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            
+            // Apply glow effect
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = pathObj.color;
+
+            ctx.moveTo(pathObj.points[0].x, pathObj.points[0].y);
+            for (let i = 1; i < pathObj.points.length; i++) {
+                ctx.lineTo(pathObj.points[i].x, pathObj.points[i].y);
+            }
+            ctx.stroke();
+            // Reset shadow to not slow down performance
+            ctx.shadowBlur = 0; 
+        }
+
+        // Check if hand is making a fist (all fingers down)
+        function isFist(landmarks) {
+            // Compare finger tips to lower joints
+            const tipIds =;
+            const baseIds =;
+            let closedFingers = 0;
+            
+            for(let i=0; i<4; i++) {
+                if(landmarks[tipIds[i]].y > landmarks[baseIds[i]].y) {
+                    closedFingers++;
+                }
+            }
+            return closedFingers === 4;
+        }
+
+        // Process AI Tracking Results
+        function onResults(results) {
+            statusDiv.innerText = "Model Active";
+            statusDiv.style.color = "#28a745";
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Track Index Fingertip (Landmark 8)
+                const indexTip = landmarks[8];
+                
+                // Convert normalized coordinates (0 to 1) to screen pixels (Inverted X for mirror effect)
+                const x = (1 - indexTip.x) * canvas.width;
+                const y = indexTip.y * canvas.height;
+
+                if (isFist(landmarks)) {
+                    // Fist detected: Pause drawing and push existing line to history
+                    if (isDrawing) {
+                        if (currentPath.length > 0) {
+                            paths.push({
+                                points: currentPath,
+                                color: colorPicker.value,
+                                size: sizeSlider.value
+                            });
+                            currentPath = [];
+                        }
+                        isDrawing = false;
+                    }
+                } else {
+                    // Open hand/Index up: Continue drawing
+                    isDrawing = true;
+                    currentPath.push({ x, y });
+                }
+                redraw();
+            } else {
+                // If hand leaves screen, save current path
+                if (isDrawing && currentPath.length > 0) {
+                    paths.push({
+                        points: currentPath,
+                        color: colorPicker.value,
+                        size: sizeSlider.value
+                    });
+                    currentPath = [];
+                    isDrawing = false;
+                }
+            }
+        }
+
+        // Initialize MediaPipe Hands
+        const hands = new Hands({
+            locateFile: (file) => `https://jsdelivr.net{file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+
+        hands.onResults(onResults);
+
+        // Initialize Webcam Camera
+        const camera = new Camera(video, {
+            onFrame: async () => {
+                await hands.send({ image: video });
+            },
+            width: 1280,
+            height: 720
+        });
+        
+        statusDiv.innerText = "Starting Camera...";
+        camera.start().catch(err => {
+            statusDiv.innerText = "Webcam Error!";
+            statusDiv.style.color = "#dc3545";
+            console.error(err);
+        });
+    </script>
+</body>
+</html>
